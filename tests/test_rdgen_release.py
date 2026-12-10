@@ -18,13 +18,53 @@ SPEC.loader.exec_module(rdgen_release)
 
 
 class VersionDetectionTests(unittest.TestCase):
-    def test_reads_stable_versions_from_rdgen_form_choices(self):
-        source = '''
-from django import forms
-class GenerateForm(forms.Form):
-    version = forms.ChoiceField(choices=[('master', 'nightly'), ('1.5.0', '1.5.0'), ('1.4.9', 'old')])
-'''
-        self.assertEqual(rdgen_release.extract_supported_versions(source), ["1.4.9", "1.5.0"])
+    def test_reads_stable_versions_from_dynamic_release_api_data(self):
+        releases = [
+            {"tag_name": "1.5.5"},
+            {"tag_name": "1.5.4"},
+            {"tag_name": "1.5.0"},
+            {"tag_name": "1.5.5-beta.1", "prerelease": True},
+            {"tag_name": "nightly"},
+        ]
+        self.assertEqual(
+            rdgen_release.extract_supported_versions(releases),
+            ["1.5.0", "1.5.4", "1.5.5"],
+        )
+
+    def test_excludes_drafts_prereleases_and_versions_below_rdgen_minimum(self):
+        releases = [
+            {"tag_name": "1.4.9"},
+            {"tag_name": "1.5.0-beta.1", "prerelease": True},
+            {"tag_name": "1.6.0", "draft": True},
+            {"tag_name": "1.6.1", "prerelease": True},
+            {"tag_name": "2.0.0"},
+        ]
+        self.assertEqual(rdgen_release.extract_supported_versions(releases), ["2.0.0"])
+
+    def test_detect_remote_fetches_dynamic_versions_from_official_releases_api(self):
+        upstream_sha = "a" * 40
+        with mock.patch.dict(
+            os.environ,
+            {"GITHUB_REPOSITORY": "xiongmx/rdgen", "GITHUB_TOKEN": "test-token"},
+            clear=True,
+        ):
+            with mock.patch.object(
+                rdgen_release,
+                "_request_json",
+                side_effect=[
+                    [],
+                    [{"tag_name": "1.5.5"}, {"tag_name": "1.5.4"}],
+                    {"sha": upstream_sha},
+                ],
+            ) as request_json:
+                version, detected_sha = rdgen_release.detect_remote()
+
+        self.assertEqual(version, "1.5.5")
+        self.assertEqual(detected_sha, upstream_sha)
+        self.assertEqual(
+            request_json.call_args_list[1].args[0],
+            rdgen_release.RUSTDESK_RELEASES_URL,
+        )
 
     def test_builds_only_when_rdgen_support_list_is_newer_than_release(self):
         self.assertIsNone(rdgen_release.select_build_version(["1.5.0"], ["1.5.0"]))
@@ -68,9 +108,14 @@ class GenerateForm(forms.Form):
         ]
         self.assertEqual(rdgen_release.published_versions(releases), ["1.4.9"])
 
-    def test_fails_closed_when_version_choice_is_missing(self):
+    def test_fails_closed_when_no_supported_stable_release_is_available(self):
         with self.assertRaises(ValueError):
-            rdgen_release.extract_supported_versions("class GenerateForm: pass\n")
+            rdgen_release.extract_supported_versions(
+                [
+                    {"tag_name": "1.5.5-beta.1", "prerelease": True},
+                    {"tag_name": "1.4.9"},
+                ]
+            )
 
 
 class ConfigurationTests(unittest.TestCase):

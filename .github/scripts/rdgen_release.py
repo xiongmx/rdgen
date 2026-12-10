@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import base64
 import json
 import os
@@ -21,6 +20,8 @@ from urllib.parse import urlsplit
 UPSTREAM_OWNER = "bryangerlach"
 UPSTREAM_REPO = "rdgen"
 UPSTREAM_BRANCH = "master"
+RUSTDESK_RELEASES_URL = "https://api.github.com/repos/rustdesk/rustdesk/releases?per_page=100"
+MIN_SUPPORTED_VERSION = (1, 5, 0)
 RELEASE_PREFIX = "rdgen-rustdesk-"
 VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+\Z")
 CONFIG_SECRET_ENV = "RUSTDESK_CLIENT_CONFIG_JSON_B64"
@@ -46,40 +47,21 @@ def version_key(version: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in version.split("."))  # type: ignore[return-value]
 
 
-def extract_supported_versions(source: str) -> list[str]:
-    """Read the version ChoiceField from RDGen forms.py using Python's AST."""
-    tree = ast.parse(source, filename="rdgenerator/forms.py")
-    choices_node: ast.AST | None = None
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        if not any(isinstance(target, ast.Name) and target.id == "version" for target in node.targets):
-            continue
-        call = node.value
-        if not isinstance(call, ast.Call):
-            continue
-        func = call.func
-        if not (isinstance(func, ast.Attribute) and func.attr == "ChoiceField"):
-            continue
-        for keyword in call.keywords:
-            if keyword.arg == "choices":
-                choices_node = keyword.value
-                break
-        if choices_node is not None:
-            break
-    if not isinstance(choices_node, (ast.List, ast.Tuple)):
-        raise ValueError("Could not find the RDGen version ChoiceField choices list")
-
+def extract_supported_versions(releases: list[dict[str, Any]]) -> list[str]:
+    """Return stable build candidates from the API behind RDGen's dynamic choices."""
     versions: set[str] = set()
-    for choice in choices_node.elts:
-        if not isinstance(choice, (ast.Tuple, ast.List)) or not choice.elts:
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
             continue
-        value = choice.elts[0]
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            if VERSION_PATTERN.fullmatch(value.value):
-                versions.add(value.value)
+        tag = release.get("tag_name", "")
+        if (
+            isinstance(tag, str)
+            and VERSION_PATTERN.fullmatch(tag)
+            and version_key(tag) >= MIN_SUPPORTED_VERSION
+        ):
+            versions.add(tag)
     if not versions:
-        raise ValueError("RDGen version choices contained no stable X.Y.Z release tags")
+        raise ValueError("RustDesk Releases API contained no supported stable X.Y.Z release tags")
     return sorted(versions, key=version_key)
 
 
@@ -146,11 +128,6 @@ def _request_json(url: str, token: str = "") -> Any:
 
 def detect_remote(manual_version: str = "") -> tuple[str | None, str]:
     token = os.environ.get("GITHUB_TOKEN", "")
-    forms_url = f"https://raw.githubusercontent.com/{UPSTREAM_OWNER}/{UPSTREAM_REPO}/refs/heads/{UPSTREAM_BRANCH}/rdgenerator/forms.py"
-    source_request = urllib.request.Request(forms_url, headers={"User-Agent": "rdgen-release-watcher"})
-    with urllib.request.urlopen(source_request, timeout=30) as response:
-        source = response.read().decode("utf-8")
-
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     if not repository or "/" not in repository:
         raise ValueError("GITHUB_REPOSITORY is required to detect existing Releases")
@@ -159,13 +136,17 @@ def detect_remote(manual_version: str = "") -> tuple[str | None, str]:
     if not isinstance(releases, list):
         raise ValueError("GitHub Releases API returned an unexpected response")
 
+    rustdesk_releases = _request_json(RUSTDESK_RELEASES_URL, token)
+    if not isinstance(rustdesk_releases, list):
+        raise ValueError("RustDesk Releases API returned an unexpected response")
+
     commit_url = f"https://api.github.com/repos/{UPSTREAM_OWNER}/{UPSTREAM_REPO}/commits/{UPSTREAM_BRANCH}"
     commit = _request_json(commit_url, token)
     upstream_sha = commit.get("sha", "") if isinstance(commit, dict) else ""
     if not isinstance(upstream_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", upstream_sha):
         upstream_sha = "unknown"
 
-    supported = extract_supported_versions(source)
+    supported = extract_supported_versions(rustdesk_releases)
     if manual_version:
         version = select_manual_build_version(manual_version, supported, releases)
     else:
