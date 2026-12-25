@@ -1,4 +1,4 @@
-name: Build Windows x64 EXE and Android armv7 APK when RDGen supports a newer RustDesk client
+name: Build Windows x64 EXE and Android AArch64 APK when RDGen supports a newer RustDesk client
 
 on:
   schedule:
@@ -80,7 +80,7 @@ jobs:
     with:
       version: ${{ needs.detect.outputs.version }}
       release_mode: true
-      release_armv7_only: true
+      release_aarch64_only: true
       secrets_json_b64: ${{ needs.config.outputs.secrets_json_b64 }}
     secrets: inherit
 
@@ -89,7 +89,7 @@ jobs:
     if: ${{ needs.detect.outputs.build_needed == 'true' && needs.build_windows_x64.result == 'success' && needs.build_android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download Windows x64 EXE and Android armv7 APK build artifacts
+      - name: Download Windows x64 EXE and Android AArch64 APK build artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -104,9 +104,9 @@ jobs:
           set -euo pipefail
           test -d release-assets
           test -s release-assets/rustdesk.exe
-          test -s release-assets/rustdesk-armv7.apk
+          test -s release-assets/rustdesk-aarch64.apk
           mv release-assets/rustdesk.exe "release-assets/rustdesk-${RELEASE_VERSION}.exe"
-          mv release-assets/rustdesk-armv7.apk "release-assets/rustdesk-${RELEASE_VERSION}-armv7.apk"
+          mv release-assets/rustdesk-aarch64.apk "release-assets/rustdesk-${RELEASE_VERSION}-aarch64.apk"
           find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
           test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 2
           (cd release-assets && find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.apk' \) -print0 | xargs -0 sha256sum > SHA256SUMS.txt)
@@ -116,13 +116,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: rdgen-rustdesk-${{ needs.detect.outputs.version }}
-          name: RustDesk ${{ needs.detect.outputs.version }} — Windows x64 EXE and Android armv7 APK
+          name: RustDesk ${{ needs.detect.outputs.version }} — Windows x64 EXE and Android AArch64 APK
           target_commitish: ${{ github.sha }}
           body: |
             Built from the RustDesk version that RDGen upstream currently lists as supported.
 
             - Windows x64: portable EXE only
-            - Android: armv7 APK only
+            - Android: AArch64 (arm64-v8a) APK only
             - RDGen upstream commit at detection time: `${{ needs.detect.outputs.upstream_sha }}`
 
             The saved client settings are embedded from the `rustdesk` GitHub Environment and the custom payload is Ed25519-signed.

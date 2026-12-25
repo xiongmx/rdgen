@@ -49,8 +49,8 @@ on:
         required: false
         default: ''
         type: string
-      release_armv7_only:
-        description: Build only the Android armv7 APK for the automatic release
+      release_aarch64_only:
+        description: Build only the Android AArch64 APK for the automatic release
         required: false
         default: false
         type: boolean
@@ -102,10 +102,10 @@ jobs:
       - id: select
         shell: bash
         env:
-          ARMV7_ONLY: ${{ inputs.release_armv7_only }}
+          AARCH64_ONLY: ${{ inputs.release_aarch64_only }}
         run: |
-          if [[ "$ARMV7_ONLY" == "true" ]]; then
-            echo 'matrix={"job":[{"arch":"armv7","target":"armv7-linux-androideabi","os":"ubuntu-24.04","reltype":"release","suffix":""}]}' >> "$GITHUB_OUTPUT"
+          if [[ "$AARCH64_ONLY" == "true" ]]; then
+            echo 'matrix={"job":[{"arch":"aarch64","target":"aarch64-linux-android","os":"ubuntu-24.04","reltype":"release","suffix":""}]}' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix={"job":[{"arch":"aarch64","target":"aarch64-linux-android","os":"ubuntu-24.04","reltype":"release","suffix":""},{"arch":"armv7","target":"armv7-linux-androideabi","os":"ubuntu-24.04","reltype":"release","suffix":""},{"arch":"x86_64","target":"x86_64-linux-android","os":"ubuntu-24.04","reltype":"release","suffix":""}]}' >> "$GITHUB_OUTPUT"
           fi
