@@ -105,14 +105,21 @@ def select_build_version(
 
 
 def select_manual_build_version(
-    requested: str, supported: list[str], releases: list[dict[str, Any]]
+    requested: str,
+    supported: list[str],
+    releases: list[dict[str, Any]],
+    allow_existing_release: bool = False,
 ) -> str:
-    """Allow an explicit workflow-dispatch rebuild only for supported, unpublished tags."""
+    """Allow supported versions; existing tags require an explicit replacement opt-in."""
     version_key(requested)
     if requested not in supported:
         raise ValueError("Requested manual version is not currently supported by RDGen")
     target_tag = f"{RELEASE_PREFIX}{requested}"
-    if any(isinstance(release, dict) and release.get("tag_name") == target_tag for release in releases):
+    already_published = any(
+        isinstance(release, dict) and release.get("tag_name") == target_tag
+        for release in releases
+    )
+    if already_published and not allow_existing_release:
         raise ValueError("Requested manual release tag already exists; refusing to overwrite it")
     return requested
 
@@ -126,7 +133,9 @@ def _request_json(url: str, token: str = "") -> Any:
         return json.loads(response.read())
 
 
-def detect_remote(manual_version: str = "") -> tuple[str | None, str]:
+def detect_remote(
+    manual_version: str = "", allow_existing_release: bool = False
+) -> tuple[str | None, str]:
     token = os.environ.get("GITHUB_TOKEN", "")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     if not repository or "/" not in repository:
@@ -148,7 +157,9 @@ def detect_remote(manual_version: str = "") -> tuple[str | None, str]:
 
     supported = extract_supported_versions(rustdesk_releases)
     if manual_version:
-        version = select_manual_build_version(manual_version, supported, releases)
+        version = select_manual_build_version(
+            manual_version, supported, releases, allow_existing_release
+        )
     else:
         baseline = os.environ.get("RDGEN_BASELINE_VERSION", "")
         version = select_build_version(supported, published_versions(releases), baseline)
@@ -457,8 +468,8 @@ def write_github_output(values: dict[str, str]) -> None:
             output.write(f"{key}={value}\n")
 
 
-def command_detect(manual_version: str = "") -> None:
-    version, upstream_sha = detect_remote(manual_version)
+def command_detect(manual_version: str = "", allow_existing_release: bool = False) -> None:
+    version, upstream_sha = detect_remote(manual_version, allow_existing_release)
     write_github_output({
         "build_needed": "true" if version else "false",
         "version": version or "",
@@ -491,13 +502,18 @@ def main() -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     detect = subparsers.add_parser("detect", help="Poll upstream support, or validate a manually requested version")
     detect.add_argument("--manual-version", default="", help="Manual rebuild version; use only for explicit workflow_dispatch runs")
+    detect.add_argument(
+        "--allow-existing-release",
+        action="store_true",
+        help="Allow a manual rebuild to replace assets on an existing Release tag",
+    )
     subparsers.add_parser("config", help="Validate saved config and emit a signed build JSON output")
     config_file = subparsers.add_parser("config-file", help="Write validated configuration locally for tests")
     config_file.add_argument("path")
     args = parser.parse_args()
     try:
         if args.command == "detect":
-            command_detect(args.manual_version)
+            command_detect(args.manual_version, args.allow_existing_release)
         elif args.command == "config":
             command_config()
         else:

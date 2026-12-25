@@ -91,10 +91,17 @@ class VersionDetectionTests(unittest.TestCase):
     def test_manual_rebuild_rejects_unsupported_or_existing_release(self):
         with self.assertRaises(ValueError):
             rdgen_release.select_manual_build_version("1.5.1", ["1.5.0"], [])
+        existing_release = [{"tag_name": "rdgen-rustdesk-1.5.0", "assets": []}]
         with self.assertRaises(ValueError):
             rdgen_release.select_manual_build_version(
-                "1.5.0", ["1.5.0"], [{"tag_name": "rdgen-rustdesk-1.5.0", "assets": []}]
+                "1.5.0", ["1.5.0"], existing_release
             )
+        self.assertEqual(
+            rdgen_release.select_manual_build_version(
+                "1.5.0", ["1.5.0"], existing_release, allow_existing_release=True
+            ),
+            "1.5.0",
+        )
 
     def test_ignores_non_rdgen_and_non_stable_release_tags(self):
         releases = [

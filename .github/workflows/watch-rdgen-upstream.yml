@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       rebuild_version:
-        description: 'Optional one-time rebuild of a currently RDGen-supported version with no existing Release tag'
+        description: 'Optional one-time rebuild of a currently RDGen-supported version'
         required: false
         type: string
+      replace_existing_release:
+        description: 'Allow replacing assets when rebuild_version already has a Release tag'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -33,7 +38,11 @@ jobs:
         id: detect
         run: |
           if [[ "$EVENT_TYPE" == "workflow_dispatch" && -n "$REBUILD_VERSION" ]]; then
-            python3 .github/scripts/rdgen_release.py detect --manual-version "$REBUILD_VERSION"
+            args=(--manual-version "$REBUILD_VERSION")
+            if [[ "$REPLACE_EXISTING_RELEASE" == "true" ]]; then
+              args+=(--allow-existing-release)
+            fi
+            python3 .github/scripts/rdgen_release.py detect "${args[@]}"
           else
             python3 .github/scripts/rdgen_release.py detect
           fi
@@ -42,6 +51,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           EVENT_TYPE: ${{ github.event_name }}
           REBUILD_VERSION: ${{ inputs.rebuild_version }}
+          REPLACE_EXISTING_RELEASE: ${{ inputs.replace_existing_release }}
           RDGEN_BASELINE_VERSION: ${{ vars.RDGEN_BASELINE_VERSION }}
 
   config:
@@ -132,3 +142,30 @@ jobs:
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Remove superseded armv7 APK from the re-published release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_VERSION: ${{ needs.detect.outputs.version }}
+        with:
+          script: |
+            const version = process.env.RELEASE_VERSION;
+            const tag = `rdgen-rustdesk-${version}`;
+            const staleName = `rustdesk-${version}-armv7.apk`;
+            const release = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag,
+            });
+            const staleAssets = release.data.assets.filter((asset) => asset.name === staleName);
+            for (const asset of staleAssets) {
+              await github.rest.repos.deleteReleaseAsset({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                asset_id: asset.id,
+              });
+              core.info(`Deleted superseded asset ${asset.name}`);
+            }
+            if (staleAssets.length === 0) {
+              core.info(`No superseded asset named ${staleName} found`);
+            }
