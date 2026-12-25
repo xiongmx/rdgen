@@ -390,6 +390,20 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Install unzip for Flutter
+        shell: pwsh
+        run: |
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
+          $unzip = Get-ChildItem -LiteralPath (Join-Path $env:ChocolateyInstall 'lib\unzip') -Filter unzip.exe -Recurse -File | Select-Object -First 1
+          if (-not $unzip) { throw "unzip.exe was not installed by Chocolatey." }
+          Add-Content -Path $env:GITHUB_PATH -Value $unzip.DirectoryName -Encoding utf8
+
+      - name: Verify unzip for Flutter
+        shell: bash
+        run: |
+          command -v unzip
+          unzip -v
+
       - name: Install flutter
         uses: subosito/flutter-action@v2.12.0 #https://github.com/subosito/flutter-action/issues/277
         with:

@@ -647,7 +647,25 @@ jobs:
             #sed -i '/^    - assets\//a\    - assets/custom_.txt' ./flutter/pubspec.yaml
             # build flutter
             pushd flutter
-            flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm64 --split-per-abi
+            build_log="$(mktemp)"
+            for attempt in 1 2 3; do
+              if flutter build apk "--${{ matrix.job.reltype }}" --target-platform android-arm64 --split-per-abi 2>&1 | tee "$build_log"; then
+                rm -f "$build_log"
+                break
+              else
+                build_status=$?
+                if ! grep -qiE 'status code 429|HTTP[[:space:]]*429|Too Many Requests' "$build_log"; then
+                  rm -f "$build_log"
+                  exit "$build_status"
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  rm -f "$build_log"
+                  exit "$build_status"
+                fi
+                echo "Maven Central HTTP 429; retrying Flutter Android build in 15s (attempt $attempt/3)"
+                sleep 15
+              fi
+            done
             mv build/app/outputs/flutter-apk/app-arm64-v8a-${{ matrix.job.reltype }}.apk ../rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.apk
             ;;
             armv7-linux-androideabi)
